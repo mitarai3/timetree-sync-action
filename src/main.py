@@ -1,9 +1,9 @@
-import os
 import logging
+import os
 
 from config import Config
-from timetree import TimeTree
 from sync import sync
+from timetree import TimeTree
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
