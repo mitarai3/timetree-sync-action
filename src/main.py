@@ -1,6 +1,8 @@
+import os
 import logging
 
 from config import Config
+from timetree import TimeTree
 from sync import sync
 
 logging.basicConfig(level=logging.INFO)
@@ -9,6 +11,23 @@ logger = logging.getLogger(__name__)
 
 def main():
     Config.validate()
+
+    if os.getenv("LIST_TIMETREE_CALENDARS"):
+        client = TimeTree()
+        client.login(
+            Config.TIMETREE_EMAIL,
+            Config.TIMETREE_PASSWORD,
+        )
+
+        calendars = client.get_calendars()
+        print("Available TimeTree calendars:")
+        for calendar in calendars:
+            print(
+                f"name={calendar.get('name', '(名前なし)')}, "
+                f"code={calendar.get('alias_code', '(コードなし)')}"
+            )
+        return
+
     sync()
 
 
