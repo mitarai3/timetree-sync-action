@@ -1,3 +1,4 @@
+
 from config import Config
 from gcalendar import GoogleCalendarClient
 from logger import logger
@@ -9,12 +10,11 @@ def _private_properties(google_event: dict) -> dict:
     return google_event.get("extendedProperties", {}).get("private", {})
 
 
-def _is_managed_google_event(google_event: dict, calendar_code: str) -> bool:
-    """Return True only for events owned by this TimeTree sync.
-
-    Events created by older versions are also accepted when they contain a
-    timetree_id but do not yet have the newer ownership markers.
-    """
+def _is_managed_google_event(
+    google_event: dict,
+    calendar_code: str,
+) -> bool:
+    """この同期処理が管理する予定かどうかを判定する。"""
     props = _private_properties(google_event)
     timetree_id = props.get("timetree_id")
 
@@ -24,48 +24,55 @@ def _is_managed_google_event(google_event: dict, calendar_code: str) -> bool:
     sync_source = props.get("sync_source")
     source_calendar_code = props.get("timetree_calendar_code")
 
-    # Backward compatibility for events created by older versions.
+    # 旧バージョンで作成された予定との互換性
     if sync_source is None and source_calendar_code is None:
         return True
 
-    return sync_source == Event.SYNC_SOURCE and source_calendar_code == calendar_code
+    return (
+        sync_source == Event.SYNC_SOURCE
+        and source_calendar_code == calendar_code
+    )
 
 
-def sync():
+def sync(
+    calendar_code: str,
+    google_calendar_id: str,
+    label: str,
+):
+    logger.info("Starting sync: %s", label)
+
+    # TimeTreeに接続
     client = TimeTree()
     client.login(
         Config.TIMETREE_EMAIL,
         Config.TIMETREE_PASSWORD,
     )
-    calendar = client.get_calendar(
-        Config.TIMETREE_CALENDAR_CODE,
-    )
-    logger.info("Selected TimeTree calendar")
+
+    calendar = client.get_calendar(calendar_code)
+    logger.info("Selected TimeTree calendar: %s", label)
 
     raw_events = client.get_events(calendar)
     events = [Event.from_timetree(raw) for raw in raw_events]
     timetree_ids = {event.id for event in events}
 
+    logger.info("Fetched %d events (%s)", len(events), label)
+
+    # Googleカレンダーに接続
     google = GoogleCalendarClient(
         Config.GOOGLE_SERVICE_ACCOUNT_JSON,
     )
-    logger.info("Connected to Google Calendar")
 
-    google_events = google.list_events(
-        Config.GOOGLE_CALENDAR_ID,
-    )
+    google_events = google.list_events(google_calendar_id)
+    logger.info("Fetched Google Calendar events: %s", label)
 
-    # Keep all Google copies for each TimeTree ID. This lets us clean up
-    # duplicates left by older versions or interrupted sync runs.
+    # このTimeTreeカレンダーが管理する予定だけを抽出
     google_event_map: dict[str, list[dict]] = {}
 
     for google_event in google_events:
         if not _is_managed_google_event(
             google_event,
-            Config.TIMETREE_CALENDAR_CODE,
+            calendar_code,
         ):
-            # Native Google Calendar events and events managed by another
-            # calendar/workflow are intentionally ignored.
             continue
 
         timetree_id = _private_properties(google_event)["timetree_id"]
@@ -76,61 +83,62 @@ def sync():
     deleted_count = 0
     skipped_count = 0
 
+    # 追加・更新
     for event in events:
         matches = google_event_map.get(event.id, [])
+
         if not matches:
             google.create_event(
-                Config.GOOGLE_CALENDAR_ID,
-                event.to_google(Config.TIMETREE_CALENDAR_CODE),
+                google_calendar_id,
+                event.to_google(calendar_code),
             )
             created_count += 1
             continue
 
-        # Keep one canonical Google event for this TimeTree event.
         google_event = matches[0]
         props = _private_properties(google_event)
+
         needs_marker_migration = (
             props.get("sync_source") != Event.SYNC_SOURCE
-            or props.get("timetree_calendar_code") != Config.TIMETREE_CALENDAR_CODE
+            or props.get("timetree_calendar_code") != calendar_code
         )
 
         if needs_marker_migration or not event.equals_google(
             google_event,
-            Config.TIMETREE_CALENDAR_CODE,
+            calendar_code,
         ):
             google.update_event(
-                Config.GOOGLE_CALENDAR_ID,
+                google_calendar_id,
                 google_event["id"],
-                event.to_google(Config.TIMETREE_CALENDAR_CODE),
+                event.to_google(calendar_code),
             )
             updated_count += 1
         else:
             skipped_count += 1
 
-        # Remove duplicate Google copies carrying the same TimeTree ID.
+        # 重複予定を整理
         for duplicate in matches[1:]:
             google.delete_event(
-                Config.GOOGLE_CALENDAR_ID,
+                google_calendar_id,
                 duplicate["id"],
             )
             deleted_count += 1
 
-    # Delete Google events owned by this sync when the source TimeTree event
-    # no longer exists. Native Google Calendar events are never included in
-    # google_event_map, so they are left untouched.
+    # TimeTree側から削除された予定をGoogle側から削除
     for timetree_id, matches in google_event_map.items():
         if timetree_id in timetree_ids:
             continue
 
         for google_event in matches:
             google.delete_event(
-                Config.GOOGLE_CALENDAR_ID,
+                google_calendar_id,
                 google_event["id"],
             )
             deleted_count += 1
 
     logger.info(
-        "Sync complete: created=%d updated=%d deleted=%d skipped=%d",
+        "Sync complete (%s): created=%d updated=%d deleted=%d skipped=%d",
+        label,
         created_count,
         updated_count,
         deleted_count,
