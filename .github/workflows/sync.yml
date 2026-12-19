@@ -1,9 +1,8 @@
+
 name: TimeTree Sync
 
 on:
   workflow_dispatch:
-
-  # 1時間ごとに自動同期
   schedule:
     - cron: "0 * * * *"
 
@@ -30,8 +29,17 @@ jobs:
         env:
           TIMETREE_EMAIL: ${{ secrets.TIMETREE_EMAIL }}
           TIMETREE_PASSWORD: ${{ secrets.TIMETREE_PASSWORD }}
+
+          # チーム用
           TIMETREE_CALENDAR_CODE: ${{ secrets.TIMETREE_CALENDAR_CODE }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
+
+          # プライベート用
+          TIMETREE_PRIVATE_CALENDAR_CODE: ${{ secrets.TIMETREE_PRIVATE_CALENDAR_CODE }}
+          GOOGLE_PRIVATE_CALENDAR_ID: ${{ secrets.GOOGLE_PRIVATE_CALENDAR_ID }}
+
+          # Google認証
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+
         run: |
           python src/main.py
